@@ -17,19 +17,47 @@ KCM.SimpleKCM {
     leftPadding: 0
     rightPadding: 0
 
+    // Logarithmic mapping: [0.05..1.0] -> [-1..0], [1.0..5.0] -> [0..1]
+    function factorToSlider(factor) {
+        var f = Math.max(0.05, Math.min(5.0, factor))
+        if (f <= 1.0) {
+            return Math.log(f) / Math.log(20.0)
+        }
+        return Math.log(f) / Math.log(5.0)
+    }
+
+    function sliderToFactor(pos) {
+        var raw = pos <= 0.0 ? Math.pow(20.0, pos) : Math.pow(5.0, pos)
+        var step = raw < 0.5 ? 0.01 : 0.05
+        var rounded = Math.round(raw / step) * step
+        return Math.max(0.05, Math.min(5.0, Math.round(rounded * 100.0) / 100.0))
+    }
+
+    function openAddDialog() {
+        addDialog.editingRuleKey = ""
+        appIdField.text = ""
+        labelField.text = ""
+        captionField.text = ""
+        initialSpeedSpin.value = Math.round(kcm.defaultScrollFactor * 100)
+        searchField.text = ""
+        kcm.prepareAddDialog()
+        addDialog.open()
+    }
+
+    function openEditDialog(rule) {
+        addDialog.editingRuleKey = rule.rule_key
+        appIdField.text = rule.app_id
+        labelField.text = rule.label
+        captionField.text = rule.caption_pattern
+        initialSpeedSpin.value = Math.round(rule.scroll_factor * 100)
+        addDialog.open()
+    }
+
     actions: [
         Kirigami.Action {
             text: "Add Application"
             icon.name: "list-add"
-            onTriggered: {
-                appIdField.text = ""
-                labelField.text = ""
-                captionField.text = ""
-                initialSpeedSpin.value = Math.round(kcm.defaultScrollFactor * 100)
-                searchField.text = ""
-                kcm.prepareAddDialog()
-                addDialog.open()
-            }
+            onTriggered: root.openAddDialog()
         },
         Kirigami.Action {
             text: "Refresh"
@@ -105,16 +133,15 @@ KCM.SimpleKCM {
                     }
 
                     QQC2.Slider {
-                        Layout.preferredWidth: 150
-                        from: 0.1
-                        to: 5.0
-                        stepSize: 0.05
-                        value: Math.min(kcm.defaultScrollFactor, 5.0)
-                        onMoved: kcm.setDefaultScrollFactor(value)
+                        Layout.preferredWidth: 165
+                        from: -1.0
+                        to: 1.0
+                        value: root.factorToSlider(kcm.defaultScrollFactor)
+                        onMoved: kcm.setDefaultScrollFactor(root.sliderToFactor(value))
                     }
 
                     QQC2.SpinBox {
-                        from: 10
+                        from: 5
                         to: 2000
                         stepSize: 5
                         editable: true
@@ -186,6 +213,12 @@ KCM.SimpleKCM {
                         contentItem: RowLayout {
                             spacing: Kirigami.Units.smallSpacing
 
+                            Kirigami.Icon {
+                                source: modelData.icon_name
+                                Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                                Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+                            }
+
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
@@ -216,16 +249,15 @@ KCM.SimpleKCM {
                             }
 
                             QQC2.Slider {
-                                Layout.preferredWidth: 145
-                                from: 0.1
-                                to: 5.0
-                                stepSize: 0.05
-                                value: Math.min(modelData.scroll_factor, 5.0)
-                                onMoved: kcm.setRuleScrollFactor(modelData.rule_key, value)
+                                Layout.preferredWidth: 165
+                                from: -1.0
+                                to: 1.0
+                                value: root.factorToSlider(modelData.scroll_factor)
+                                onMoved: kcm.setRuleScrollFactor(modelData.rule_key, root.sliderToFactor(value))
                             }
 
                             QQC2.SpinBox {
-                                from: 10
+                                from: 5
                                 to: 2000
                                 stepSize: 5
                                 editable: true
@@ -246,6 +278,13 @@ KCM.SimpleKCM {
                                 QQC2.ToolTip.text: "Test this speed in the Scroll Test Pad"
                                 QQC2.ToolTip.visible: hovered
                                 onClicked: kcm.previewScrollFactor(modelData.scroll_factor)
+                            }
+
+                            QQC2.ToolButton {
+                                icon.name: "document-edit"
+                                QQC2.ToolTip.text: "Edit rule"
+                                QQC2.ToolTip.visible: hovered
+                                onClicked: root.openEditDialog(modelData)
                             }
 
                             QQC2.ToolButton {
@@ -305,24 +344,38 @@ KCM.SimpleKCM {
 
     Kirigami.Dialog {
         id: addDialog
-        title: "Add Application Rule"
+        property string editingRuleKey: ""
+        readonly property bool isEditing: editingRuleKey.length > 0
+
+        title: isEditing ? "Edit Application Rule" : "Add Application Rule"
         preferredWidth: Kirigami.Units.gridUnit * 30
-        preferredHeight: Kirigami.Units.gridUnit * 34
+        preferredHeight: isEditing ? Kirigami.Units.gridUnit * 16 : Kirigami.Units.gridUnit * 34
         padding: Kirigami.Units.largeSpacing
         standardButtons: Kirigami.Dialog.Cancel
 
         customFooterActions: [
             Kirigami.Action {
-                text: "Add Rule"
-                icon.name: "list-add"
+                text: addDialog.isEditing ? "Save" : "Add Rule"
+                icon.name: addDialog.isEditing ? "document-save" : "list-add"
                 enabled: appIdField.text.trim().length > 0
                 onTriggered: {
-                    kcm.addRule(
-                        appIdField.text,
-                        labelField.text,
-                        captionField.text,
-                        initialSpeedSpin.value / 100.0
-                    )
+                    var speed = initialSpeedSpin.value / 100.0
+                    if (addDialog.isEditing) {
+                        kcm.updateRule(
+                            addDialog.editingRuleKey,
+                            appIdField.text,
+                            labelField.text,
+                            captionField.text,
+                            speed
+                        )
+                    } else {
+                        kcm.addRule(
+                            appIdField.text,
+                            labelField.text,
+                            captionField.text,
+                            speed
+                        )
+                    }
                     addDialog.close()
                 }
             }
@@ -365,11 +418,11 @@ KCM.SimpleKCM {
                 }
 
                 QQC2.Label {
-                    text: "Initial Speed:"
+                    text: "Scroll Speed:"
                 }
                 QQC2.SpinBox {
                     id: initialSpeedSpin
-                    from: 10
+                    from: 5
                     to: 2000
                     stepSize: 5
                     editable: true
@@ -387,15 +440,17 @@ KCM.SimpleKCM {
 
             Kirigami.SearchField {
                 id: searchField
+                visible: !addDialog.isEditing
                 Layout.fillWidth: true
                 placeholderText: "Search applications..."
                 onTextChanged: kcm.setCandidateFilter(text)
             }
 
             QQC2.ScrollView {
+                visible: !addDialog.isEditing
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: Kirigami.Units.gridUnit * 14
+                Layout.minimumHeight: addDialog.isEditing ? 0 : Kirigami.Units.gridUnit * 14
 
                 ListView {
                     id: candidateList

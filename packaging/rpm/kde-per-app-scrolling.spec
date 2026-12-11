@@ -1,5 +1,5 @@
 Name:           kde-per-app-scrolling
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Per-application touchpad scroll speed for KDE Plasma 6
 
@@ -79,6 +79,11 @@ sed -e 's|%h/.local/bin/|%{_bindir}/|g' data/kde-per-app-scrolling.service \
 %{_userunitdir}/kde-per-app-scrolling.service
 
 %changelog
+* Fri Dec 11 2026 kde-per-app-scrolling <noreply@example.com> - 0.1.3-1
+- Lower minimum scroll factor to 0.05x and use logarithmic sliders
+- Add app icons and in-place editing for existing rules in the KCM
+- Sync KCM rules live when config.json changes externally
+
 * Fri Nov 27 2026 kde-per-app-scrolling <noreply@example.com> - 0.1.2-1
 - Trim redundant taglines and subtitles in the KDE System Settings KCM UI
 

@@ -28,7 +28,16 @@ class KcmAndPackagingTests(unittest.TestCase):
         self.assertIn("KCM.SimpleKCM", kcm_qml)
         self.assertIn("Scroll Test Pad", kcm_qml)
         self.assertIn("captionField", kcm_qml)
+        self.assertIn("factorToSlider", kcm_qml)
+        self.assertIn("sliderToFactor", kcm_qml)
+        self.assertIn("document-edit", kcm_qml)
+        self.assertIn("updateRule", kcm_qml)
         self.assertEqual(kcm_qml.count("{"), kcm_qml.count("}"))
+
+        kcm_cpp = (kcm_dir / "kcm.cpp").read_text(encoding="utf-8")
+        self.assertIn("updateRule", kcm_cpp)
+        self.assertIn("reloadConfigIfChanged", kcm_cpp)
+        self.assertIn("resolveIconName", kcm_cpp)
 
     def test_no_standalone_gui_in_spec_or_package(self) -> None:
         spec = (

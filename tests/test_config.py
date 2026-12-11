@@ -27,8 +27,11 @@ from kde_per_app_scrolling.config import (  # noqa: E402
 
 class ConfigTests(unittest.TestCase):
     def test_clamp_scroll_factor(self) -> None:
+        self.assertEqual(MIN_SCROLL_FACTOR, 0.05)
         self.assertEqual(clamp_scroll_factor(0.0), MIN_SCROLL_FACTOR)
         self.assertEqual(clamp_scroll_factor(-5.0), MIN_SCROLL_FACTOR)
+        self.assertEqual(clamp_scroll_factor(0.05), 0.05)
+        self.assertEqual(clamp_scroll_factor(0.07), 0.07)
         self.assertEqual(clamp_scroll_factor(99.0), MAX_SCROLL_FACTOR)
         self.assertEqual(clamp_scroll_factor(1.236), 1.24)
         self.assertEqual(clamp_scroll_factor(float("nan")), DEFAULT_SCROLL_FACTOR)

@@ -7,6 +7,9 @@
 
 #include <KPluginMetaData>
 #include <KQuickConfigModule>
+#include <QByteArray>
+#include <QFileSystemWatcher>
+#include <QHash>
 #include <QMap>
 #include <QString>
 #include <QTimer>
@@ -69,6 +72,11 @@ public Q_SLOTS:
                  const QString &label,
                  const QString &captionPattern,
                  double factor);
+    void updateRule(const QString &oldRuleKey,
+                    const QString &appId,
+                    const QString &label,
+                    const QString &captionPattern,
+                    double factor);
     void quickAddActive();
 
     void prepareAddDialog();
@@ -80,6 +88,7 @@ public Q_SLOTS:
 private Q_SLOTS:
     void onDbusStateChanged(const QString &stateJson);
     void flushSaveAndReload();
+    void reloadConfigIfChanged();
 
 Q_SIGNALS:
     void configChanged();
@@ -103,22 +112,27 @@ private:
 
     void loadConfig();
     void saveConfig() const;
+    void ensureConfigWatcher();
     void scheduleSave();
     void saveAndReloadNow();
     void reloadDaemon();
     void applyStateVariant(const QVariantMap &state);
     QVariantMap callDaemonStateMethod(const QString &method);
     bool isAppConfigured(const QString &appId) const;
+    QString resolveIconName(const QString &appId) const;
     QVariantList scanInstalledApps() const;
 
     bool m_enabled = true;
     double m_defaultScrollFactor = 1.0;
     bool m_showTray = true;
     QMap<QString, AppRule> m_apps;
+    mutable QByteArray m_lastConfigBytes;
+    QFileSystemWatcher m_configWatcher;
 
     bool m_hasState = false;
     QVariantMap m_lastState;
 
+    mutable QHash<QString, QString> m_iconCache;
     QVariantList m_allCandidates;
     QVariantList m_filteredCandidates;
     QString m_candidateFilter;

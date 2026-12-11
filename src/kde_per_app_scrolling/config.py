@@ -12,7 +12,7 @@ from typing import Any
 
 LOGGER = logging.getLogger(__name__)
 
-MIN_SCROLL_FACTOR = 0.1
+MIN_SCROLL_FACTOR = 0.05
 MAX_SCROLL_FACTOR = 20.0
 DEFAULT_SCROLL_FACTOR = 1.0
 

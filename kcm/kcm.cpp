@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -30,7 +31,7 @@ constexpr auto kDaemonService = "io.github.kdeperappscrolling.Daemon";
 constexpr auto kDaemonPath = "/io/github/kdeperappscrolling/Daemon";
 constexpr auto kDaemonIface = "io.github.kdeperappscrolling.Daemon";
 
-constexpr double kMinFactor = 0.1;
+constexpr double kMinFactor = 0.05;
 constexpr double kMaxFactor = 20.0;
 constexpr double kDefaultFactor = 1.0;
 constexpr int kSaveDebounceMs = 120;
@@ -44,12 +45,17 @@ PerAppScrollingKcm::PerAppScrollingKcm(QObject *parent, const KPluginMetaData &d
 {
     setButtons(KQuickConfigModule::NoAdditionalButton);
 
+    scanInstalledApps();
     loadConfig();
     m_previewFactor = m_defaultScrollFactor;
 
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(kSaveDebounceMs);
     connect(&m_saveTimer, &QTimer::timeout, this, &PerAppScrollingKcm::flushSaveAndReload);
+
+    connect(&m_configWatcher, &QFileSystemWatcher::directoryChanged, this, &PerAppScrollingKcm::reloadConfigIfChanged);
+    connect(&m_configWatcher, &QFileSystemWatcher::fileChanged, this, &PerAppScrollingKcm::reloadConfigIfChanged);
+    ensureConfigWatcher();
 
     QDBusConnection::sessionBus().connect(
         QString::fromLatin1(kDaemonService),
@@ -107,13 +113,16 @@ void PerAppScrollingKcm::loadConfig()
     m_defaultScrollFactor = kDefaultFactor;
     m_showTray = true;
     m_apps.clear();
+    m_lastConfigBytes.clear();
 
     QFile file(configFilePath());
     if (!file.exists() || !file.open(QIODevice::ReadOnly)) {
         return;
     }
 
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    const QByteArray rawBytes = file.readAll();
+    m_lastConfigBytes = rawBytes;
+    const QJsonDocument doc = QJsonDocument::fromJson(rawBytes);
     if (!doc.isObject()) {
         return;
     }
@@ -174,11 +183,47 @@ void PerAppScrollingKcm::saveConfig() const
     root.insert(QStringLiteral("show_tray"), m_showTray);
     root.insert(QStringLiteral("apps"), appsObj);
 
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
     QSaveFile outFile(path);
     if (outFile.open(QIODevice::WriteOnly)) {
-        outFile.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-        outFile.commit();
+        outFile.write(payload);
+        if (outFile.commit()) {
+            m_lastConfigBytes = payload;
+        }
     }
+}
+
+void PerAppScrollingKcm::ensureConfigWatcher()
+{
+    const QString path = configFilePath();
+    const QString dirPath = QFileInfo(path).absolutePath();
+    if (QDir(dirPath).exists() && !m_configWatcher.directories().contains(dirPath)) {
+        m_configWatcher.addPath(dirPath);
+    }
+    if (QFileInfo::exists(path) && !m_configWatcher.files().contains(path)) {
+        m_configWatcher.addPath(path);
+    }
+}
+
+void PerAppScrollingKcm::reloadConfigIfChanged()
+{
+    if (m_saveTimer.isActive()) {
+        return;
+    }
+    ensureConfigWatcher();
+
+    QByteArray currentBytes;
+    QFile file(configFilePath());
+    if (file.exists() && file.open(QIODevice::ReadOnly)) {
+        currentBytes = file.readAll();
+    }
+    if (currentBytes == m_lastConfigBytes) {
+        return;
+    }
+
+    loadConfig();
+    Q_EMIT configChanged();
+    Q_EMIT statusChanged();
 }
 
 void PerAppScrollingKcm::scheduleSave()
@@ -252,6 +297,7 @@ void PerAppScrollingKcm::applyStateVariant(const QVariantMap &state)
 
     m_hasState = true;
     m_lastState = state;
+    reloadConfigIfChanged();
 
     const bool daemonEnabled = state.value(QStringLiteral("enabled"), true).toBool();
     const double daemonDefault = clampFactor(
@@ -320,6 +366,7 @@ QVariantList PerAppScrollingKcm::rules() const
         item.insert(QStringLiteral("caption_pattern"), pair.second.captionPattern.trimmed());
         item.insert(QStringLiteral("scroll_factor"), clampFactor(pair.second.scrollFactor));
         item.insert(QStringLiteral("enabled"), pair.second.enabled);
+        item.insert(QStringLiteral("icon_name"), resolveIconName(pair.second.appId));
         out.append(item);
     }
     return out;
@@ -533,6 +580,37 @@ void PerAppScrollingKcm::addRule(const QString &appId,
     saveAndReloadNow();
 }
 
+void PerAppScrollingKcm::updateRule(const QString &oldRuleKey,
+                                    const QString &appId,
+                                    const QString &label,
+                                    const QString &captionPattern,
+                                    double factor)
+{
+    const QString cleanedId = normalizeAppId(appId);
+    if (cleanedId.isEmpty()) {
+        return;
+    }
+    const bool wasEnabled = m_apps.contains(oldRuleKey) ? m_apps.value(oldRuleKey).enabled : true;
+    const QString cleanedCap = captionPattern.trimmed();
+    const QString newRuleKey = makeRuleKey(cleanedId, cleanedCap);
+
+    if (newRuleKey != oldRuleKey) {
+        m_apps.remove(oldRuleKey);
+    }
+
+    AppRule rule;
+    rule.appId = cleanedId;
+    rule.scrollFactor = clampFactor(factor);
+    rule.label = label.trimmed();
+    rule.enabled = wasEnabled;
+    rule.captionPattern = cleanedCap;
+
+    m_apps.insert(newRuleKey, rule);
+    Q_EMIT configChanged();
+    Q_EMIT statusChanged();
+    saveAndReloadNow();
+}
+
 void PerAppScrollingKcm::quickAddActive()
 {
     if (!m_hasState) {
@@ -543,6 +621,32 @@ void PerAppScrollingKcm::quickAddActive()
     if (!primaryId.isEmpty()) {
         addRule(primaryId, QString(), QString(), m_defaultScrollFactor);
     }
+}
+
+QString PerAppScrollingKcm::resolveIconName(const QString &appId) const
+{
+    const QString norm = normalizeAppId(appId).toLower();
+    if (norm.isEmpty()) {
+        return QStringLiteral("application-x-executable");
+    }
+    if (m_iconCache.contains(norm)) {
+        return m_iconCache.value(norm);
+    }
+    if (norm.contains(QLatin1Char('.'))) {
+        const QString base = norm.section(QLatin1Char('.'), -1);
+        if (m_iconCache.contains(base)) {
+            return m_iconCache.value(base);
+        }
+        if (QIcon::hasThemeIcon(norm)) {
+            return norm;
+        }
+        if (QIcon::hasThemeIcon(base)) {
+            return base;
+        }
+    } else if (QIcon::hasThemeIcon(norm)) {
+        return norm;
+    }
+    return QStringLiteral("application-x-executable");
 }
 
 QVariantList PerAppScrollingKcm::scanInstalledApps() const
@@ -628,11 +732,25 @@ QVariantList PerAppScrollingKcm::scanInstalledApps() const
                 continue;
             }
             const QString lowerId = appId.toLower();
+            const QString resolvedIcon = iconName.isEmpty() ? QStringLiteral("application-x-executable") : iconName;
+            const QString lowerStem = stem.toLower();
+            if (!m_iconCache.contains(lowerId)) {
+                m_iconCache.insert(lowerId, resolvedIcon);
+            }
+            if (!lowerStem.isEmpty() && !m_iconCache.contains(lowerStem)) {
+                m_iconCache.insert(lowerStem, resolvedIcon);
+            }
+            if (lowerId.contains(QLatin1Char('.'))) {
+                const QString base = lowerId.section(QLatin1Char('.'), -1);
+                if (!base.isEmpty() && !m_iconCache.contains(base)) {
+                    m_iconCache.insert(base, resolvedIcon);
+                }
+            }
             if (seen.contains(lowerId)) {
                 continue;
             }
             seen.insert(lowerId);
-            entries.append({appId, name, iconName.isEmpty() ? QStringLiteral("application-x-executable") : iconName});
+            entries.append({appId, name, resolvedIcon});
         }
     }
 
